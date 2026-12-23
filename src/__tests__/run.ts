@@ -1,9 +1,17 @@
 import * as assert from "assert"
 import * as crypto from "crypto"
-import { secondsUntilTime, clientIp, ipInCidr, checkIpAllowlist, isValidIpAllowlistJson } from "../utils"
+import * as fs from "fs"
+import * as os from "os"
+import * as path from "path"
+import { execFile } from "child_process"
+import { promisify } from "util"
+import express from "express"
+import { secondsUntilTime, clientIp, ipInCidr, checkIpAllowlist, isValidIpAllowlistJson, runDeferred } from "../utils"
 import { AuthService } from "../services/auth.service"
 import { MemoryRateLimitService } from "../services/memory-rate-limit.service"
 import { requireHmac } from "../guards/hmac"
+import { keyGuardMiddleware } from "../middleware"
+import { createAdminRouter } from "../api/admin.router"
 
 // ── secondsUntilTime ──
 
@@ -161,10 +169,232 @@ async function testMemoryRateLimit() {
   console.log("PASS MemoryRateLimitService✓")
 }
 
-testMemoryRateLimit().then(() => {
-  console.log("\nAll tests passed.")
-  process.exit(0)
-}).catch((err) => {
-  console.error("TEST FAILED:", err)
-  process.exit(1)
-})
+function mockRes() {
+  const state: any = { statusCode: 200, headers: {}, body: undefined }
+  const res: any = {
+    status(code: number) { state.statusCode = code; return res },
+    json(body: any) { state.body = body; return res },
+    send(body: any) { state.body = body; return res },
+    set(key: string, value: string) { state.headers[key] = value; return res },
+  }
+  return { res, state }
+}
+
+function makeMiddlewareKg(overrides: any = {}) {
+  const calls: any = { logUsage: [], updateUsageLog: [], updateLastUsed: 0, expiring: 0, abuse: 0 }
+  const key = {
+    id: "key-1", org_id: "org-1", label: "test", prefix: "kg_", key_hash: "h",
+    is_active: true, scopes: '["read"]', rate_limit_per_minute: 60, monthly_limit: null,
+    created_at: null, expires_at: null, last_used_at: null, rotates_to_id: null,
+    key_salt: null, key_hash_stretched: null, allowed_ips: null,
+    ...(overrides.key ?? {}),
+  }
+  const db: any = {
+    findApiKeyByHash: async () => key,
+    getOrganization: async () => ({ id: "org-1", name: "Org", status: "active", created_at: null }),
+    getRouteLimit: async () => undefined,
+    getMonthlyUsage: async () => overrides.monthlyUsage ?? 0,
+    logUsage: async (...args: any[]) => { calls.logUsage.push(args); return "placeholder-1" },
+    updateUsageLog: async (...args: any[]) => { calls.updateUsageLog.push(args) },
+    updateLastUsed: async () => { calls.updateLastUsed++ },
+  }
+  const rateLimiting: any = {
+    isBlocked: overrides.isBlocked ?? (async () => false),
+    trackIpAbuse: async () => { calls.abuse++ },
+    isRateLimited: overrides.isRateLimited ?? (async () => ({ limited: false, remaining: 59 })),
+    block: async () => {},
+  }
+  const config: any = {
+    ipBlockThreshold: 100,
+    onAbuseThreshold: overrides.onAbuseThreshold,
+    onKeyExpiringSoon: overrides.onKeyExpiringSoon,
+  }
+  const kg: any = {
+    db, rateLimiting, config,
+    auth: { hashKey: () => "h", stretchKey: () => "s" },
+  }
+  return { kg, calls, key }
+}
+
+function middlewareReq(p: string, ip = "1.2.3.4") {
+  return {
+    path: p, method: "GET", ip,
+    headers: { "x-api-key": "raw-key" },
+    socket: { remoteAddress: ip },
+  } as any
+}
+
+async function testMiddleware() {
+  const delay = () => new Promise((r) => setTimeout(r, 15))
+
+  // Expiry alert fires once per key per day
+  {
+    const { kg, calls } = makeMiddlewareKg({
+      key: { id: "expiring-1", expires_at: new Date(Date.now() + 5 * 86400000).toISOString() },
+      onKeyExpiringSoon: () => { calls.expiring++ },
+    })
+    const mw = keyGuardMiddleware(kg, "/api")
+    for (let i = 0; i < 2; i++) {
+      const { res } = mockRes()
+      await new Promise<void>((resolve) => mw(middlewareReq("/api/expiring"), res, () => resolve()))
+    }
+    await delay()
+    assert.strictEqual(calls.expiring, 1, "expiry alert throttled")
+  }
+
+  // Rate-limited request updates the monthly placeholder instead of inserting another row
+  {
+    const { kg, calls } = makeMiddlewareKg({
+      key: { id: "monthly-1", monthly_limit: 100 },
+      monthlyUsage: 1,
+      isRateLimited: async () => ({ limited: true, remaining: 0 }),
+    })
+    const mw = keyGuardMiddleware(kg, "/api")
+    const { res, state } = mockRes()
+    await new Promise<void>((resolve) => { mw(middlewareReq("/api/monthly"), res, () => resolve()); setTimeout(resolve, 30) })
+    await delay()
+    assert.strictEqual(state.statusCode, 429, "rate-limited monthly request returns 429")
+    assert.strictEqual(calls.logUsage.length, 1, "no duplicate usage row")
+    assert.strictEqual(calls.updateUsageLog.length, 1, "placeholder updated")
+    assert.deepStrictEqual(calls.updateUsageLog[0].slice(0, 2), ["placeholder-1", 429])
+  }
+
+  // Path-scoped block is enforced before authentication
+  {
+    const { kg } = makeMiddlewareKg({
+      isBlocked: async (id: string) => id === "ip_limit:1.2.3.4:/api/blocked",
+    })
+    const mw = keyGuardMiddleware(kg, "/api")
+    const { res, state } = mockRes()
+    let nextCalled = false
+    mw(middlewareReq("/api/blocked"), res, () => { nextCalled = true })
+    await delay()
+    assert.strictEqual(state.statusCode, 403, "path block returns 403")
+    assert.strictEqual(nextCalled, false, "path block stops request")
+  }
+
+  console.log("PASS middleware✓")
+}
+
+async function testDeferredErrors() {
+  const original = console.error
+  let errors = 0
+  console.error = () => { errors++ }
+  try {
+    runDeferred(() => { throw new Error("sync failure") })
+    runDeferred(() => Promise.reject(new Error("async failure")))
+    await new Promise((r) => setTimeout(r, 20))
+  } finally {
+    console.error = original
+  }
+  assert.strictEqual(errors, 2, "deferred sync and async errors are contained")
+  console.log("PASS deferred errors✓")
+}
+
+async function testAdminRouter() {
+  const adminKey = "test-admin-key-1234567890"
+  const orgToken = "org-admin-token-1234567890"
+  const tokenHash = crypto.createHash("sha256").update(orgToken).digest("hex")
+  const oldAId = "11111111-1111-4111-8111-111111111111"
+  const targetBId = "22222222-2222-4222-8222-222222222222"
+  const keys: Record<string, any> = {
+    [oldAId]: { id: oldAId, org_id: "orgA", label: "alpha", rotates_to_id: null },
+    [targetBId]: { id: targetBId, org_id: "orgB", label: "beta-SECRET" },
+  }
+  const rotations: any[] = []
+  const db: any = {
+    findAdminTokenByHash: async (h: string) => h === tokenHash
+      ? { id: "tok-1", label: "org", token_hash: h, role: "org_admin", org_id: "orgA", is_active: true, created_at: null, last_used_at: null }
+      : undefined,
+    getApiKey: async (id: string) => keys[id],
+    setRotation: async (...args: any[]) => { rotations.push(args) },
+    logAdminAction: async () => {},
+    updateAdminTokenLastUsed: async () => {},
+    findOrganizationByName: async () => { throw new Error("database unavailable") },
+  }
+  const kg: any = { config: { adminKey }, db }
+  const app = express()
+  app.use(express.json())
+  app.use("/admin", createAdminRouter(kg))
+  await new Promise<void>((resolve) => {
+    const server = app.listen(0, "127.0.0.1", async () => {
+      const port = (server.address() as any).port
+      try {
+        const rotate = await fetch(`http://127.0.0.1:${port}/admin/keys/${oldAId}/rotate`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-admin-key": orgToken },
+          body: JSON.stringify({ target_key_id: targetBId }),
+        })
+        assert.strictEqual(rotate.status, 404, "cross-org rotation rejected")
+        assert.strictEqual(rotations.length, 0, "cross-org rotation not stored")
+
+        const originalError = console.error
+        console.error = () => {}
+        try {
+          const failed = await fetch(`http://127.0.0.1:${port}/admin/keys`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-admin-key": adminKey },
+            body: JSON.stringify({ org_name: "Org", label: "key" }),
+          })
+          assert.strictEqual(failed.status, 500, "async admin error returns 500")
+          assert.deepStrictEqual(await failed.json(), { detail: "Internal server error." })
+        } finally {
+          console.error = originalError
+        }
+      } finally {
+        server.close()
+      }
+      resolve()
+    })
+  })
+  console.log("PASS admin router✓")
+}
+
+async function testConfigPersistence() {
+  const execFileAsync = promisify(execFile)
+  const tsx = path.resolve("node_modules/.bin/tsx")
+  const configPath = path.resolve("src/config.ts")
+  const script = `import { KeyGuardConfig } from ${JSON.stringify(configPath)}; const c = new KeyGuardConfig(); console.log(JSON.stringify({ secret: c.secretKey, admin: c.adminKey }));`
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  delete env.KG_SECRET_KEY
+  delete env.KG_ADMIN_KEY
+  const parseOut = (stdout: string) => JSON.parse(stdout.trim().split("\n").pop()!)
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kg-config-"))
+  try {
+    const envPath = path.join(tmp, ".env")
+    fs.writeFileSync(envPath, 'KG_SECRET_KEY="quoted-secret-value-with-enough-length-123"\n', { mode: 0o600 })
+    fs.chmodSync(envPath, 0o644)
+    const { stdout } = await execFileAsync(tsx, ["-e", script], { cwd: tmp, env, encoding: "utf8" })
+    const out = parseOut(stdout)
+    assert.strictEqual(out.secret, "quoted-secret-value-with-enough-length-123", "quoted .env value parsed consistently")
+    assert.ok(out.admin.length >= 20, "missing admin key generated")
+    assert.strictEqual(fs.statSync(envPath).mode & 0o777, 0o600, ".env permissions tightened")
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+
+  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), "kg-config-race-"))
+  try {
+    const run = () => execFileAsync(tsx, ["-e", script], { cwd: tmp2, env, encoding: "utf8" })
+    const [a, b] = await Promise.all([run(), run()])
+    assert.deepStrictEqual(parseOut(a.stdout), parseOut(b.stdout), "concurrent first starts resolve one key set")
+    assert.strictEqual(fs.statSync(path.join(tmp2, ".env")).mode & 0o777, 0o600, "generated .env is 0600")
+  } finally {
+    fs.rmSync(tmp2, { recursive: true, force: true })
+  }
+  console.log("PASS config persistence✓")
+}
+
+testMemoryRateLimit()
+  .then(testDeferredErrors)
+  .then(testMiddleware)
+  .then(testAdminRouter)
+  .then(testConfigPersistence)
+  .then(() => {
+    console.log("\nAll tests passed.")
+    process.exit(0)
+  }).catch((err) => {
+    console.error("TEST FAILED:", err)
+    process.exit(1)
+  })

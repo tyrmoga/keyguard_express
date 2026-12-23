@@ -14,6 +14,7 @@ function isUsableKey(value: string | null | undefined): value is string {
 function readEnvKeyFromFile(key: string): string | null {
   if (!fs.existsSync(ENV_PATH)) return null
   try {
+    fs.chmodSync(ENV_PATH, 0o600)
     const parsed = dotenv.parse(fs.readFileSync(ENV_PATH, "utf-8"))
     const value = parsed[key]
     return typeof value === "string" ? value.trim() : null
