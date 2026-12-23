@@ -177,14 +177,15 @@ export function createAdminRouter(kg: KeyGuard): Router {
   router.post("/keys/:keyId/rotate", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
     const oldKey = await kg.db.getApiKey(req.params.keyId)
     if (!oldKey) return void res.status(404).json({ detail: "Key not found." })
-    const _oldScopedOrgId = (req as any).scopedOrgId
-    if (_oldScopedOrgId && _oldScopedOrgId !== oldKey.org_id) return void res.status(403).json({ detail: "Access denied to this organization." })
+    const _scopedOrgId = (req as any).scopedOrgId
+    if (_scopedOrgId && _scopedOrgId !== oldKey.org_id) return void res.status(403).json({ detail: "Access denied to this organization." })
 
     const parsed = RotationSchema.safeParse(req.body)
     if (!parsed.success) return void res.status(400).json({ detail: parsed.error.flatten() })
 
     const newKey = await kg.db.getApiKey(parsed.data.target_key_id)
     if (!newKey) return void res.status(404).json({ detail: "Target key not found." })
+    if (_scopedOrgId && _scopedOrgId !== newKey.org_id) return void res.status(404).json({ detail: "Target key not found." })
 
     if (oldKey.id === newKey.id) {
       return void res.status(400).json({ detail: "Cannot rotate a key to itself." })
