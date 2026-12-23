@@ -2,7 +2,7 @@ import * as crypto from "crypto"
 import { Router, Request, Response, NextFunction } from "express"
 import { z } from "zod"
 import { KeyGuard } from "../core"
-import { clientIp } from "../utils"
+import { clientIp, runDeferred } from "../utils"
 import { OrgCreateSchema, KeyCreateSchema, RotationSchema } from "../schemas/admin"
 
 function constantTimeEqual(a: string, b: string): boolean {
@@ -13,7 +13,7 @@ function constantTimeEqual(a: string, b: string): boolean {
 }
 
 function audit(kg: KeyGuard, req: Request, adminTokenId: string | null, action: string, targetType: string, targetId: string): void {
-  setImmediate(() => {
+  runDeferred(() => {
     kg.db.logAdminAction(adminTokenId, action, targetType, targetId, clientIp(req))
   })
 }
@@ -53,7 +53,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
       ;(req as any).adminRole = token.role
       ;(req as any).adminOrgId = token.org_id || null
 
-      setImmediate(() => kg.db.updateAdminTokenLastUsed(token.id))
+      runDeferred(() => kg.db.updateAdminTokenLastUsed(token.id))
       next()
     } catch {
       res.status(500).json({ detail: "Internal server error." })

@@ -5,6 +5,19 @@ export function clientIp(req: Request): string {
   return req.ip || req.socket.remoteAddress || "unknown"
 }
 
+export function runDeferred(task: () => void | Promise<unknown>): void {
+  setImmediate(() => {
+    try {
+      const result = task()
+      if (result && typeof (result as any).then === "function") {
+        Promise.resolve(result).catch((err) => console.error("keyguard deferred task error:", err))
+      }
+    } catch (err) {
+      console.error("keyguard deferred task error:", err)
+    }
+  })
+}
+
 function normalizeIp(ip: string): string {
   if (ip.startsWith("::ffff:")) {
     const v4 = ip.slice(7)

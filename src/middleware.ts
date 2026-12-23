@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express"
 import * as crypto from "crypto"
 import { KeyGuard } from "./core"
-import { clientIp, checkIpAllowlist } from "./utils"
+import { clientIp, checkIpAllowlist, runDeferred } from "./utils"
 
 export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -23,7 +23,7 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
       if (!apiKeyRaw) {
         await kg.rateLimiting.trackIpAbuse(ipAddress, kg.config.ipBlockThreshold)
         if (kg.config.onAbuseThreshold) {
-          setImmediate(() => kg.config.onAbuseThreshold!(ipAddress, ipAddress))
+          runDeferred(() => kg.config.onAbuseThreshold!(ipAddress, ipAddress))
         }
         return void res.status(401).json({ detail: "Missing API Key. Include X-API-KEY header." })
       }
@@ -36,7 +36,7 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
       if (!keyObj || !keyObj.is_active || !org || org.status !== "active") {
         await kg.rateLimiting.trackIpAbuse(ipAddress, kg.config.ipBlockThreshold)
         if (kg.config.onAbuseThreshold) {
-          setImmediate(() => kg.config.onAbuseThreshold!(ipAddress, ipAddress))
+          runDeferred(() => kg.config.onAbuseThreshold!(ipAddress, ipAddress))
         }
         return void res.status(401).json({ detail: "Invalid or inactive API Key." })
       }
@@ -61,14 +61,14 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
       if (keyObj.expires_at) {
         const expiresAt = new Date(keyObj.expires_at)
         if (isNaN(expiresAt.getTime()) || expiresAt <= new Date()) {
-          setImmediate(() => kg.db.logUsage(keyObj.id, req.path, req.method, 401, 0, ipAddress))
+          runDeferred(() => kg.db.logUsage(keyObj.id, req.path, req.method, 401, 0, ipAddress))
           return void res.status(401).json({ detail: "API Key has expired." })
         }
         // Alerting: key expiring within 7 days
         if (kg.config.onKeyExpiringSoon) {
           const daysLeft = Math.ceil((expiresAt.getTime() - Date.now()) / 86400000)
           if (daysLeft <= 7) {
-            setImmediate(() => kg.config.onKeyExpiringSoon!(keyObj, daysLeft))
+            runDeferred(() => kg.config.onKeyExpiringSoon!(keyObj, daysLeft))
           }
         }
       }
@@ -79,7 +79,7 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
         if (routeLimit) {
           const { limited } = await kg.rateLimiting.isRateLimited(`route:${routeLimit.id}`, routeLimit.max_requests, routeLimit.window_seconds)
           if (limited) {
-            setImmediate(() => kg.db.logUsage(keyObj.id, req.path, req.method, 429, 0, ipAddress))
+            runDeferred(() => kg.db.logUsage(keyObj.id, req.path, req.method, 429, 0, ipAddress))
             res.set("X-RateLimit-Limit", String(routeLimit.max_requests))
             res.set("X-RateLimit-Remaining", "0")
             return void res.status(429).json({ detail: "Route rate limit exceeded." })
@@ -93,7 +93,7 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
         const monthlyUsage = await kg.db.getMonthlyUsage(keyObj.id)
         if (monthlyUsage > keyObj.monthly_limit) {
           const mLat = Date.now() - startTime
-          setImmediate(() => kg.db.updateUsageLog(logId, 429, mLat))
+          runDeferred(() => kg.db.updateUsageLog(logId, 429, mLat))
           res.set("X-RateLimit-Limit", String(keyObj.rate_limit_per_minute))
           res.set("X-RateLimit-Remaining", "0")
           return void res.status(429).json({ detail: "Monthly request limit exceeded." })
@@ -104,7 +104,7 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
       const { limited, remaining } = await kg.rateLimiting.isRateLimited(keyHash, keyObj.rate_limit_per_minute)
 
       if (limited) {
-        setImmediate(() => kg.db.logUsage(keyObj.id, req.path, req.method, 429, 0, ipAddress))
+        runDeferred(() => kg.db.logUsage(keyObj.id, req.path, req.method, 429, 0, ipAddress))
         res.set("X-RateLimit-Limit", String(keyObj.rate_limit_per_minute))
         res.set("X-RateLimit-Remaining", "0")
         return void res.status(429).json({ detail: "Rate limit exceeded." })
@@ -126,13 +126,13 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
       res.send = function (body: any): Response {
         const latency = Date.now() - startTime
         if (logId) {
-          setImmediate(() => kg.db.updateUsageLog(logId, res.statusCode, latency))
+          runDeferred(() => kg.db.updateUsageLog(logId, res.statusCode, latency))
         } else {
-          setImmediate(() => {
+          runDeferred(() => {
             kg.db.logUsage(keyObj.id, req.path, req.method, res.statusCode, latency, ipAddress)
           })
         }
-        setImmediate(() => {
+        runDeferred(() => {
           kg.db.updateLastUsed(keyObj.id)
         })
 
