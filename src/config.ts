@@ -6,24 +6,50 @@ import { KeyGuardConfigOptions, ApiKeyRow } from "./types"
 const INSECURE_KEYS = new Set(["super-secret-admin-key-change-me", "change-me", ""])
 const ENV_PATH = path.resolve(process.cwd(), ".env")
 
-function writeEnvVar(key: string, value: string): void {
+function isUsableKey(value: string | null | undefined): value is string {
+  return !!value && !INSECURE_KEYS.has(value) && value.length >= 20
+}
+
+function readEnvKeyFromFile(key: string): string | null {
+  if (!fs.existsSync(ENV_PATH)) return null
+  const match = fs.readFileSync(ENV_PATH, "utf-8").match(new RegExp(`^${key}=(.+)$`, "m"))
+  return match ? match[1].trim() : null
+}
+
+function persistEnvKey(key: string, value: string): string {
   const line = `${key}=${value}\n`
   try {
-    if (fs.existsSync(ENV_PATH)) {
-      let content = fs.readFileSync(ENV_PATH, "utf-8")
-      const regex = new RegExp(`^${key}=.*`, "m")
-      if (regex.test(content)) {
-        content = content.replace(regex, `${key}=${value}`)
-      } else {
-        content += content.endsWith("\n") ? line : `\n${line}`
-      }
-      fs.writeFileSync(ENV_PATH, content, "utf-8")
-    } else {
-      fs.mkdirSync(path.dirname(ENV_PATH), { recursive: true })
-      fs.writeFileSync(ENV_PATH, `# KeyGuard auto-generated keys — keep this file secure\n${line}`, "utf-8")
+    fs.mkdirSync(path.dirname(ENV_PATH), { recursive: true })
+    try {
+      fs.writeFileSync(
+        ENV_PATH,
+        `# KeyGuard auto-generated keys — keep this file secure\n${line}`,
+        { encoding: "utf-8", mode: 0o600, flag: "wx" }
+      )
+      return value
+    } catch (err: any) {
+      if (err?.code !== "EEXIST") throw err
     }
-  } catch {
-    // best-effort; if .env can't be written, the key is still valid in-memory this session
+
+    const existing = readEnvKeyFromFile(key)
+    if (isUsableKey(existing)) {
+      fs.chmodSync(ENV_PATH, 0o600)
+      return existing
+    }
+
+    const content = fs.readFileSync(ENV_PATH, "utf-8")
+    const regex = new RegExp(`^${key}=.*`, "m")
+    if (regex.test(content)) {
+      fs.writeFileSync(ENV_PATH, content.replace(regex, `${key}=${value}`), { encoding: "utf-8", mode: 0o600 })
+      fs.chmodSync(ENV_PATH, 0o600)
+      return value
+    }
+
+    fs.appendFileSync(ENV_PATH, line, { encoding: "utf-8", mode: 0o600 })
+    fs.chmodSync(ENV_PATH, 0o600)
+    return readEnvKeyFromFile(key) ?? value
+  } catch (err: any) {
+    throw new Error(`KeyGuard could not persist generated ${key} to ${ENV_PATH}: ${err?.message ?? err}`)
   }
 }
 
@@ -34,25 +60,24 @@ function resolveKey(
 ): string {
   let provided = optsValue ?? process.env[envName] ?? null
   // Fallback: read directly from .env file if process.env is empty
-  if (!provided && fs.existsSync(ENV_PATH)) {
-    const match = fs.readFileSync(ENV_PATH, "utf-8").match(new RegExp(`^${envName}=(.+)$`, "m"))
-    if (match) provided = match[1].trim()
+  if (!provided) {
+    provided = readEnvKeyFromFile(envName)
   }
-  if (provided && !INSECURE_KEYS.has(provided) && provided.length >= 20) {
+  if (isUsableKey(provided)) {
     return provided
   }
   const generated = crypto.randomBytes(32).toString("base64url")
-  writeEnvVar(envName, generated)
+  const persisted = persistEnvKey(envName, generated)
   console.warn(
     `\n${"=".repeat(70)}` +
     `\n  ${envName} not set — auto-generated and saved to .env:\n` +
-    `\n    ${generated}\n` +
+    `\n    ${persisted}\n` +
     `\n  It will be loaded automatically on next start.` +
     `\n  To use your own:` +
     `\n    new KeyGuardConfig({ ${label}: 'your-key' })` +
     `\n${"=".repeat(70)}`
   )
-  return generated
+  return persisted
 }
 
 export class KeyGuardConfig {
