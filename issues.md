@@ -39,7 +39,7 @@ _All known issues from the original Python audit are now resolved._
 | # | Feature | File | Status |
 |---|---------|------|--------|
 | 23 | Security headers (helmet preset) | `src/guards/headers.ts` | ✅ |
-| 24 | CORS middleware (per-org origins) | `src/guards/cors.ts` | ✅ |
+| 24 | CORS middleware (configurable origins) | `src/guards/cors.ts` | ✅ |
 | 25 | Request body/query validation (Zod) | `src/guards/validate.ts` | ✅ |
 | 26 | HMAC request signing verification | `src/guards/hmac.ts` | ✅ |
 | 27 | Token-bucket rate limiter | `src/services/token-bucket.service.ts` | ✅ |

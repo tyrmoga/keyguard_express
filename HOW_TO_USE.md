@@ -313,8 +313,8 @@ app.get("/items", validateQuery(PaginationSchema), handler)
 import { headers, corsMiddleware } from "keyguard-express"
 
 app.use(headers())                     // helmet preset — HSTS, X-Frame-Options, etc.
-app.use(corsMiddleware(kg))            // CORS — configure origins via options
-app.use(corsMiddleware(kg, {            // with explicit origin
+app.use(corsMiddleware())             // CORS — permissive default, configure via options
+app.use(corsMiddleware({               // with explicit origin
   origin: "https://myapp.com",
   credentials: true,
 }))
@@ -484,7 +484,7 @@ await kg.initDb()
 const app = express()
 app.use(express.json())
 app.use(headers())
-app.use(corsMiddleware(kg))
+app.use(corsMiddleware())
 app.get("/healthz", healthHandler(kg))
 app.post("/login", rateLimitByIp(kg, 5, 60, 3600), handler)
 

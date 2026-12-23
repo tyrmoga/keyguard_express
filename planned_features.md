@@ -24,7 +24,7 @@ The DB and admin API already supported these fields; the middleware now enforces
 These are thin wrappers around well-audited libraries, shipped as re-exports or convenience presets. Not reinventions.
 
 - **Security headers** — `app.use(headers())` — helmet preset tuned for APIs (CSP relaxed, HSTS on). ✅
-- **CORS helper** — `app.use(corsMiddleware(kg))` — pulls allowed origins per-org from the DB. ✅
+- **CORS helper** — `app.use(corsMiddleware())` — wrapper around `cors` with API-friendly defaults. ✅
 - **Body-size / JSON limits** — `express.json({ limit: "10kb" })` documented as recommended practice. ✅
 - **Request validation middleware** — `validateBody(schema)` / `validateQuery(schema)` factories using Zod. ✅
 - **HMAC request signing middleware** — `requireHmac({ secret })` verifies `X-Signature` / `X-Timestamp` / `X-Nonce` with replay-window check. ✅

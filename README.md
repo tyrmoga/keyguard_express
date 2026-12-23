@@ -30,7 +30,7 @@ This is a **TypeScript fork** of the original Python project. See [`migrations.m
 - **Reverse Proxy Aware** — `X-Forwarded-For` respected when present
 - **Admin API** — manage organizations, keys, stats, and rotations (protected by `X-Admin-Key`)
 - **Security Headers** — `app.use(headers())` — helmet preset tuned for APIs
-- **CORS** — `app.use(corsMiddleware(kg))` — per-org allowed origins from DB
+- **CORS** — `app.use(corsMiddleware())` — wrapper around `cors` with API-friendly defaults
 - **Body Validation** — `validateBody(schema)` / `validateQuery(schema)` with Zod
 - **HMAC Signing** — `requireHmac({ secret })` — webhook request verification
 - **CLI** — `keyguard init`, `create-org`, `create-key`, `list-keys`, `revoke-key`, `stats`
@@ -128,7 +128,7 @@ app.post("/webhook",
 import { headers, corsMiddleware } from "keyguard-express"
 
 app.use(headers())          // helmet preset — HSTS, X-Frame-Options, etc.
-app.use(corsMiddleware(kg)) // configure origins via options
+app.use(corsMiddleware()) // permissive default; configure origins via options
 ```
 
 ### Admin & Management
@@ -219,7 +219,7 @@ The sliding window is strict — exactly N requests per window, no bursts. The `
 Replay-protection nonces are stored in a `Map` scoped to the current Node process. Two instances behind a load balancer won't share nonce state — a replay could succeed against a different instance within the clock-skew window. Acceptable for single-process deployments; for multi-instance, use sticky sessions or accept the gap.
 
 **CORS defaults to permissive.**
-`corsMiddleware(kg)` delegates to the `cors` package with no origin restriction. Configure origins via the `options` parameter: `corsMiddleware(kg, { origin: "https://myapp.com" })`.
+`corsMiddleware()` delegates to the `cors` package with no origin restriction. Configure origins via the `options` parameter: `corsMiddleware({ origin: "https://myapp.com" })`.
 
 **IP controls require `trust proxy` behind a reverse proxy.**
 `clientIp()` reads `X-Forwarded-For` only when Express's `app.set('trust proxy', ...)` is configured. Without it, `req.ip` (the direct TCP peer) is used, and all clients behind nginx/Cloudflare/LB share one IP. To get real client IPs behind a proxy, call `app.set('trust proxy', 1)` or `app.set('trust proxy', 'loopback')`.

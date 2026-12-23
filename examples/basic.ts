@@ -23,7 +23,7 @@ app.use(express.json({ limit: "10kb" }))
 
 // Tier 2: Security headers + CORS (opt-in Express hardening)
 app.use(headers())
-app.use(corsMiddleware(kg))
+app.use(corsMiddleware())
 
 // 2. Initialize database and seed data, then start listening
 ;(async () => {
