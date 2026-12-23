@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS usage_logs (
   timestamp   TEXT DEFAULT (datetime('now'))
 );
 
+CREATE INDEX IF NOT EXISTS idx_usage_logs_key_time ON usage_logs(key_id, timestamp);
+
 CREATE TABLE IF NOT EXISTS route_limits (
   id             TEXT PRIMARY KEY,
   org_id         TEXT NOT NULL REFERENCES organizations(id),
@@ -187,6 +189,11 @@ export class KeyGuardDb implements IDatabaseBackend {
     const id = uuid()
     this.db.prepare("INSERT INTO usage_logs (id, key_id, path, method, status_code, latency_ms, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, keyId, path, method, statusCode, latencyMs, ipAddress)
     return id
+  }
+
+  async pruneUsageLogs(days: number): Promise<number> {
+    const res = this.db.prepare("DELETE FROM usage_logs WHERE timestamp < datetime('now', ?)").run(`-${days} days`)
+    return res.changes
   }
 
   async getStats(): Promise<{ orgCount: number; totalKeys: number; activeKeys: number; totalRequests: number; recentRequests: number; errorCount: number; topKeys: { label: string; prefix: string; requests: number }[] }> {

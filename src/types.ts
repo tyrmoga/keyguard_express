@@ -6,6 +6,7 @@ export interface KeyGuardConfigOptions {
   defaultRateLimitPerMinute?: number
   rateLimitBackend?: "sliding-window" | "token-bucket"
   ipBlockThreshold?: number
+  usageRetentionDays?: number
   onAbuseThreshold?: (identifier: string, ipAddress: string) => void
   onKeyExpiringSoon?: (key: ApiKeyRow, daysLeft: number) => void
 }

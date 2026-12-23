@@ -33,6 +33,7 @@ export class PostgresDb implements IDatabaseBackend {
         latency_ms INTEGER NOT NULL, ip_address TEXT NOT NULL,
         timestamp TIMESTAMP DEFAULT NOW()
       );
+      CREATE INDEX IF NOT EXISTS idx_usage_logs_key_time ON usage_logs(key_id, timestamp);
       CREATE TABLE IF NOT EXISTS route_limits (
         id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id),
         path TEXT NOT NULL, method TEXT NOT NULL DEFAULT 'ALL',
@@ -173,6 +174,11 @@ export class PostgresDb implements IDatabaseBackend {
       [id, keyId, path, method, statusCode, latencyMs, ipAddress]
     )
     return id
+  }
+
+  async pruneUsageLogs(days: number): Promise<number> {
+    const res = await this.pool.query("DELETE FROM usage_logs WHERE timestamp < NOW() - ($1 * INTERVAL '1 day')", [days])
+    return res.rowCount ?? 0
   }
 
   async getStats(): Promise<{

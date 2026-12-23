@@ -20,6 +20,7 @@ export interface IDatabaseBackend {
   getMonthlyUsage(keyId: string): Promise<number>
 
   logUsage(keyId: string, path: string, method: string, statusCode: number, latencyMs: number, ipAddress: string): Promise<string>
+  pruneUsageLogs(days: number): Promise<number>
 
   getStats(): Promise<{
     orgCount: number; totalKeys: number; activeKeys: number

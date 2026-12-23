@@ -63,6 +63,7 @@ export class KeyGuardConfig {
   readonly defaultRateLimitPerMinute: number
   readonly rateLimitBackend: "sliding-window" | "token-bucket"
   readonly ipBlockThreshold: number
+  readonly usageRetentionDays: number
   readonly isSqlite: boolean
   readonly isRedisEnabled: boolean
   readonly onAbuseThreshold?: (identifier: string, ipAddress: string) => void
@@ -74,6 +75,7 @@ export class KeyGuardConfig {
     this.defaultRateLimitPerMinute = opts.defaultRateLimitPerMinute ?? 60
     this.ipBlockThreshold = opts.ipBlockThreshold ?? 100
     this.rateLimitBackend = opts.rateLimitBackend ?? "sliding-window"
+    this.usageRetentionDays = opts.usageRetentionDays ?? 30
     this.onAbuseThreshold = opts.onAbuseThreshold
     this.onKeyExpiringSoon = opts.onKeyExpiringSoon
 

@@ -4,6 +4,7 @@ import { KeyGuard } from "./core"
 import { clientIp, checkIpAllowlist, runDeferred } from "./utils"
 
 export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
+  const lastUsedWrites = new Map<string, number>()
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!req.path.startsWith(protectedPath)) {
       return next()
@@ -138,9 +139,18 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
             kg.db.logUsage(keyObj.id, req.path, req.method, res.statusCode, latency, ipAddress)
           })
         }
-        runDeferred(() => {
-          kg.db.updateLastUsed(keyObj.id)
-        })
+        const now = Date.now()
+        if (now - (lastUsedWrites.get(keyObj.id) ?? 0) >= 60_000) {
+          lastUsedWrites.set(keyObj.id, now)
+          runDeferred(() => {
+            kg.db.updateLastUsed(keyObj.id)
+          })
+          if (lastUsedWrites.size > 1024) {
+            for (const [id, ts] of lastUsedWrites) {
+              if (now - ts > 300_000) lastUsedWrites.delete(id)
+            }
+          }
+        }
 
         res.set("X-RateLimit-Limit", String(keyObj.rate_limit_per_minute))
         res.set("X-RateLimit-Remaining", String(remaining))

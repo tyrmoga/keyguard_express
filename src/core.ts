@@ -14,6 +14,7 @@ export class KeyGuard {
   readonly db: IDatabaseBackend
   readonly rateLimiting: IRateLimitBackend
   private _backend: { disconnect?(): Promise<void>; stopCleanup?(): void }
+  private _retentionTimer?: ReturnType<typeof setInterval>
 
   constructor(config: KeyGuardConfig) {
     this.config = config
@@ -32,6 +33,15 @@ export class KeyGuard {
 
   async initDb(): Promise<void> {
     await this.db.init()
+    const days = this.config.usageRetentionDays
+    if (days > 0) {
+      await this.db.pruneUsageLogs(days).catch((err) => console.error("usage log retention error:", err))
+      if (this._retentionTimer) clearInterval(this._retentionTimer)
+      this._retentionTimer = setInterval(() => {
+        this.db.pruneUsageLogs(days).catch((err) => console.error("usage log retention error:", err))
+      }, 3600_000)
+      this._retentionTimer.unref()
+    }
   }
 
   blockRequest(request: Request, duration: number | string, scope: "path" | "global" = "path"): Promise<void> {
@@ -42,6 +52,7 @@ export class KeyGuard {
   }
 
   async shutdown(): Promise<void> {
+    if (this._retentionTimer) clearInterval(this._retentionTimer)
     await this.db.close()
     this._backend.stopCleanup?.()
     await this._backend.disconnect?.()
