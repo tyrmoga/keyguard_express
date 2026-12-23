@@ -194,8 +194,8 @@ export class PostgresDb implements IDatabaseBackend {
       this.one<{ c: string }>("SELECT COUNT(*)::text as c FROM usage_logs WHERE timestamp >= NOW() - INTERVAL '1 hour'"),
       this.one<{ c: string }>("SELECT COUNT(*)::text as c FROM usage_logs WHERE status_code >= 400"),
     ])
-    const topKeys = await this.all<{ label: string; prefix: string; requests: string }>(
-      `SELECT ak.label, ak.prefix, COUNT(ul.id)::text as requests
+    const topKeys = await this.all<{ label: string; prefix: string; requests: string | number }>(
+      `SELECT ak.label, ak.prefix, COUNT(ul.id) as requests
        FROM usage_logs ul JOIN api_keys ak ON ak.id = ul.key_id
        GROUP BY ak.id, ak.label, ak.prefix ORDER BY requests DESC LIMIT 5`
     )
