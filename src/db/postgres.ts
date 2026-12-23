@@ -26,7 +26,6 @@ export class PostgresDb implements IDatabaseBackend {
         last_used_at TIMESTAMP, rotates_to_id TEXT REFERENCES api_keys(id),
         key_salt TEXT, key_hash_stretched TEXT, allowed_ips TEXT
       );
-      CREATE INDEX IF NOT EXISTS idx_api_keys_key_hash ON api_keys(key_hash);
       CREATE TABLE IF NOT EXISTS usage_logs (
         id TEXT PRIMARY KEY, key_id TEXT NOT NULL REFERENCES api_keys(id),
         path TEXT NOT NULL, method TEXT NOT NULL, status_code INTEGER NOT NULL,
@@ -58,6 +57,7 @@ export class PostgresDb implements IDatabaseBackend {
   }
 
   private async migrate(): Promise<void> {
+    await this.pool.query("DROP INDEX IF EXISTS idx_api_keys_key_hash")
     const res = await this.pool.query(
       `SELECT column_name FROM information_schema.columns
        WHERE table_name = 'admin_tokens' AND column_name = 'is_active'`

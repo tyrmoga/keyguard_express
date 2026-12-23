@@ -31,8 +31,6 @@ CREATE TABLE IF NOT EXISTS api_keys (
   rotates_to_id          TEXT REFERENCES api_keys(id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_api_keys_key_hash ON api_keys(key_hash);
-
 CREATE TABLE IF NOT EXISTS usage_logs (
   id          TEXT PRIMARY KEY,
   key_id      TEXT NOT NULL REFERENCES api_keys(id),
@@ -96,6 +94,7 @@ export class KeyGuardDb implements IDatabaseBackend {
   }
 
   private migrate(): void {
+    this.db.exec("DROP INDEX IF EXISTS idx_api_keys_key_hash")
     const columns = this.db.pragma("table_info(api_keys)") as any[]
     const hasColumn = (name: string) => columns.some((c: any) => c.name === name)
 

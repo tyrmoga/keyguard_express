@@ -23,38 +23,66 @@ function readEnvKeyFromFile(key: string): string | null {
   }
 }
 
+function withEnvLock<T>(fn: () => T): T {
+  const lockDir = `${ENV_PATH}.lock`
+  fs.mkdirSync(path.dirname(ENV_PATH), { recursive: true })
+  const deadline = Date.now() + 2000
+  while (true) {
+    try {
+      fs.mkdirSync(lockDir, { mode: 0o700 })
+      break
+    } catch (err: any) {
+      if (err?.code !== "EEXIST") throw err
+      try {
+        if (Date.now() - fs.statSync(lockDir).mtimeMs > 10_000) {
+          fs.rmSync(lockDir, { recursive: true, force: true })
+          continue
+        }
+      } catch {}
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${lockDir}`)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+    }
+  }
+  try {
+    return fn()
+  } finally {
+    fs.rmSync(lockDir, { recursive: true, force: true })
+  }
+}
+
 function persistEnvKey(key: string, value: string): string {
   const line = `${key}=${value}\n`
   try {
-    fs.mkdirSync(path.dirname(ENV_PATH), { recursive: true })
-    try {
-      fs.writeFileSync(
-        ENV_PATH,
-        `# KeyGuard auto-generated keys — keep this file secure\n${line}`,
-        { encoding: "utf-8", mode: 0o600, flag: "wx" }
-      )
-      return value
-    } catch (err: any) {
-      if (err?.code !== "EEXIST") throw err
-    }
+    return withEnvLock(() => {
+      try {
+        fs.writeFileSync(
+          ENV_PATH,
+          `# KeyGuard auto-generated keys — keep this file secure\n${line}`,
+          { encoding: "utf-8", mode: 0o600, flag: "wx" }
+        )
+        return value
+      } catch (err: any) {
+        if (err?.code !== "EEXIST") throw err
+      }
 
-    const existing = readEnvKeyFromFile(key)
-    if (isUsableKey(existing)) {
+      const existing = readEnvKeyFromFile(key)
+      if (isUsableKey(existing)) {
+        fs.chmodSync(ENV_PATH, 0o600)
+        return existing
+      }
+
+      const content = fs.readFileSync(ENV_PATH, "utf-8")
+      const regex = new RegExp(`^${key}=.*`, "m")
+      if (regex.test(content)) {
+        fs.writeFileSync(ENV_PATH, content.replace(regex, `${key}=${value}`), { encoding: "utf-8", mode: 0o600 })
+        fs.chmodSync(ENV_PATH, 0o600)
+        return value
+      }
+
+      fs.appendFileSync(ENV_PATH, line, { encoding: "utf-8", mode: 0o600 })
       fs.chmodSync(ENV_PATH, 0o600)
-      return existing
-    }
-
-    const content = fs.readFileSync(ENV_PATH, "utf-8")
-    const regex = new RegExp(`^${key}=.*`, "m")
-    if (regex.test(content)) {
-      fs.writeFileSync(ENV_PATH, content.replace(regex, `${key}=${value}`), { encoding: "utf-8", mode: 0o600 })
-      fs.chmodSync(ENV_PATH, 0o600)
-      return value
-    }
-
-    fs.appendFileSync(ENV_PATH, line, { encoding: "utf-8", mode: 0o600 })
-    fs.chmodSync(ENV_PATH, 0o600)
-    return readEnvKeyFromFile(key) ?? value
+      return readEnvKeyFromFile(key) ?? value
+    })
   } catch (err: any) {
     throw new Error(`KeyGuard could not persist generated ${key} to ${ENV_PATH}: ${err?.message ?? err}`)
   }
