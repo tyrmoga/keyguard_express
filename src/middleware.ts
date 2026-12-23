@@ -15,9 +15,12 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
     const ipAddress = clientIp(req)
 
     ;(async () => {
-      // 1. IP Blacklist Check (Global)
+      // 1. IP Blacklist Check (Global and path)
       if (await kg.rateLimiting.isBlocked(ipAddress)) {
         return void res.status(403).json({ detail: "Access denied. Your IP address is blocked." })
+      }
+      if (await kg.rateLimiting.isBlocked(`ip_limit:${ipAddress}:${req.path}`)) {
+        return void res.status(403).json({ detail: "Access to this specific resource is temporarily blocked." })
       }
 
       // 2. Extract API Key
