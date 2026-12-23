@@ -1,7 +1,9 @@
 import * as assert from "assert"
+import * as crypto from "crypto"
 import { secondsUntilTime, clientIp, ipInCidr, checkIpAllowlist, isValidIpAllowlistJson } from "../utils"
 import { AuthService } from "../services/auth.service"
 import { MemoryRateLimitService } from "../services/memory-rate-limit.service"
+import { requireHmac } from "../guards/hmac"
 
 // ── secondsUntilTime ──
 
@@ -59,6 +61,31 @@ assert.strictEqual(checkIpAllowlist("1.2.3.4", '["10.0.0.0/8"]'), false, "blocke
 assert.strictEqual(isValidIpAllowlistJson("[]"), false, "empty JSON array rejected")
 assert.strictEqual(isValidIpAllowlistJson('["10.0.0.0/8"]'), true, "valid allowlist JSON accepted")
 console.log("PASS IP allowlist✓")
+
+// ── HMAC ──
+function hmacRequest(body: any, nonce: string, signature?: string) {
+  const ts = Math.floor(Date.now() / 1000)
+  const secret = "hmac-test-secret"
+  const payload = `${ts}.${nonce}.POST./webhook.${JSON.stringify(body)}`
+  const sig = signature ?? crypto.createHmac("sha256", secret).update(payload).digest("hex")
+  const state = { statusCode: 200, body: undefined as any, nextCalled: false }
+  const req: any = {
+    headers: { "x-signature": sig, "x-timestamp": String(ts), "x-nonce": nonce },
+    method: "POST",
+    path: "/webhook",
+    body,
+  }
+  const res: any = {
+    status(code: number) { state.statusCode = code; return res },
+    json(data: any) { state.body = data; return res },
+  }
+  requireHmac({ secret })(req, res, () => { state.nextCalled = true })
+  return state
+}
+assert.strictEqual(hmacRequest({ a: 1 }, "hmac-bad-then-good", "0".repeat(64)).nextCalled, false, "bad signature rejected")
+assert.strictEqual(hmacRequest({ a: 1 }, "hmac-bad-then-good").nextCalled, true, "invalid request does not burn nonce")
+assert.strictEqual(hmacRequest({ a: 1 }, "hmac-bad-then-good").nextCalled, false, "replayed nonce rejected")
+console.log("PASS HMAC✓")
 
 // ── AuthService ──
 

@@ -51,12 +51,6 @@ export function requireHmac(opts: HmacOptions) {
       return
     }
 
-    if (USED_NONCES.has(nonce)) {
-      res.status(401).json({ detail: "Nonce already used." })
-      return
-    }
-    USED_NONCES.set(nonce, now)
-
     const payload = `${ts}.${nonce}.${req.method}.${req.path}.${JSON.stringify(req.body)}`
     const expected = crypto.createHmac(algorithm, secret).update(payload).digest("hex")
 
@@ -68,6 +62,12 @@ export function requireHmac(opts: HmacOptions) {
       res.status(401).json({ detail: "Invalid signature." })
       return
     }
+
+    if (USED_NONCES.has(nonce)) {
+      res.status(401).json({ detail: "Nonce already used." })
+      return
+    }
+    USED_NONCES.set(nonce, now)
 
     next()
   }
