@@ -38,8 +38,8 @@ function mockReq(ip: string | undefined, forwarded: string | undefined, remote: 
   }
 }
 assert.strictEqual(clientIp(mockReq("1.2.3.4", undefined, "5.6.7.8")), "1.2.3.4", "req.ip (no trust proxy)")
-assert.strictEqual(clientIp(mockReq(undefined, "9.10.11.12, 13.14.15.16", "5.6.7.8", true)), "9.10.11.12", "x-forwarded-for (trust proxy enabled)")
-assert.strictEqual(clientIp(mockReq(undefined, "9.10.11.12", "5.6.7.8")), "5.6.7.8", "xff ignored without trust proxy")
+assert.strictEqual(clientIp(mockReq("9.10.11.12", "1.1.1.1", "5.6.7.8", true)), "9.10.11.12", "req.ip wins over forged x-forwarded-for")
+assert.strictEqual(clientIp(mockReq(undefined, "9.10.11.12", "5.6.7.8", true)), "5.6.7.8", "xff ignored without resolved req.ip")
 assert.strictEqual(clientIp(mockReq(undefined, undefined, "5.6.7.8")), "5.6.7.8", "socket fallback")
 assert.strictEqual(clientIp(mockReq(undefined, undefined, "")), "unknown", "unknown fallback")
 console.log("PASS clientIp✓")

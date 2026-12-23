@@ -2,12 +2,6 @@ import { Request } from "express"
 import * as net from "net"
 
 export function clientIp(req: Request): string {
-  if (req.app.get("trust proxy")) {
-    const forwarded = req.headers["x-forwarded-for"]
-    if (typeof forwarded === "string") {
-      return forwarded.split(",")[0].trim()
-    }
-  }
   return req.ip || req.socket.remoteAddress || "unknown"
 }
 
