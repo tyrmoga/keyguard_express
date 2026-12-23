@@ -9,6 +9,7 @@ import express from "express"
 import { secondsUntilTime, clientIp, ipInCidr, checkIpAllowlist, isValidIpAllowlistJson, runDeferred } from "../utils"
 import { AuthService } from "../services/auth.service"
 import { MemoryRateLimitService } from "../services/memory-rate-limit.service"
+import { redisSlidingWindowRateLimit } from "../services/redis-sliding-window"
 import { requireHmac } from "../guards/hmac"
 import { keyGuardMiddleware } from "../middleware"
 import { createAdminRouter } from "../api/admin.router"
@@ -164,6 +165,15 @@ async function testMemoryRateLimit() {
   Date.now = realNow
   assert.strictEqual((await longLimiter.isRateLimited("long-window", 1, 3600)).limited, true, "cleanup keeps timestamps within long window")
   longLimiter.stopCleanup()
+
+  // Redis limiter performs one atomic script evaluation per request
+  let evalCalls = 0
+  const fakeRedis: any = {
+    eval: async (...args: any[]) => { evalCalls++; assert.strictEqual(args[1], 1, "one Redis key"); return [1, 4] },
+  }
+  const redisResult = await redisSlidingWindowRateLimit(fakeRedis, "key", 5, 60)
+  assert.deepStrictEqual(redisResult, { limited: false, remaining: 4 })
+  assert.strictEqual(evalCalls, 1, "single EVAL call")
 
   limiter.stopCleanup()
   console.log("PASS MemoryRateLimitService✓")
