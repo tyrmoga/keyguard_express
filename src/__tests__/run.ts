@@ -1,5 +1,5 @@
 import * as assert from "assert"
-import { secondsUntilTime, clientIp } from "../utils"
+import { secondsUntilTime, clientIp, ipInCidr, checkIpAllowlist, isValidIpAllowlistJson } from "../utils"
 import { AuthService } from "../services/auth.service"
 import { MemoryRateLimitService } from "../services/memory-rate-limit.service"
 
@@ -43,6 +43,22 @@ assert.strictEqual(clientIp(mockReq(undefined, "9.10.11.12", "5.6.7.8", true)), 
 assert.strictEqual(clientIp(mockReq(undefined, undefined, "5.6.7.8")), "5.6.7.8", "socket fallback")
 assert.strictEqual(clientIp(mockReq(undefined, undefined, "")), "unknown", "unknown fallback")
 console.log("PASS clientIp✓")
+
+// ── IP allowlist ──
+assert.strictEqual(ipInCidr("1.2.3.4", "bad/0"), false, "malformed CIDR rejected")
+assert.strictEqual(ipInCidr("10.1.2.3", "10.0.0.0/8"), true, "IPv4 CIDR match")
+assert.strictEqual(ipInCidr("1.2.3.4", "10.0.0.0/8"), false, "IPv4 CIDR miss")
+assert.strictEqual(ipInCidr("::ffff:127.0.0.1", "127.0.0.1"), true, "IPv4-mapped address matches IPv4")
+assert.strictEqual(ipInCidr("2001:db8::1", "2001:db8::/32"), true, "IPv6 CIDR match")
+assert.strictEqual(ipInCidr("2001:db9::1", "2001:db8::/32"), false, "IPv6 CIDR miss")
+assert.strictEqual(checkIpAllowlist("1.2.3.4", "[]"), false, "empty allowlist fails closed")
+assert.strictEqual(checkIpAllowlist("1.2.3.4", "{}"), false, "non-array allowlist fails closed")
+assert.strictEqual(checkIpAllowlist("1.2.3.4", '["garbage/0"]'), false, "malformed allowlist entry fails closed")
+assert.strictEqual(checkIpAllowlist("10.0.0.1", '["10.0.0.0/8"]'), true, "allowed IP accepted")
+assert.strictEqual(checkIpAllowlist("1.2.3.4", '["10.0.0.0/8"]'), false, "blocked IP rejected")
+assert.strictEqual(isValidIpAllowlistJson("[]"), false, "empty JSON array rejected")
+assert.strictEqual(isValidIpAllowlistJson('["10.0.0.0/8"]'), true, "valid allowlist JSON accepted")
+console.log("PASS IP allowlist✓")
 
 // ── AuthService ──
 

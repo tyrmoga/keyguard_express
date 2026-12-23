@@ -5,29 +5,61 @@ export function clientIp(req: Request): string {
   return req.ip || req.socket.remoteAddress || "unknown"
 }
 
-export function ipInCidr(ip: string, cidr: string): boolean {
-  if (cidr.includes(":") || ip.includes(":")) {
-    try {
-      const ipBuf = net.isIPv6(ip) ? (net as any).ipv6ToBytes ? (net as any).ipv6ToBytes(ip) : Buffer.alloc(0) : Buffer.alloc(0)
-      return ip === cidr // fallback to exact match for IPv6
-    } catch { return false }
+function normalizeIp(ip: string): string {
+  if (ip.startsWith("::ffff:")) {
+    const v4 = ip.slice(7)
+    if (net.isIP(v4) === 4) return v4
   }
-  if (!cidr.includes("/")) return ip === cidr
-  const [range, bitsStr] = cidr.split("/")
-  const bits = parseInt(bitsStr, 10)
-  if (isNaN(bits) || bits < 0 || bits > 32) return false
-  const mask = bits === 0 ? 0 : ~(2 ** (32 - bits) - 1)
-  const ipNum = ip.split(".").reduce((acc, oct) => (acc << 8) + parseInt(oct, 10), 0) >>> 0
-  const rangeNum = range.split(".").reduce((acc, oct) => (acc << 8) + parseInt(oct, 10), 0) >>> 0
-  return (ipNum & mask) === (rangeNum & mask)
+  return ip
+}
+
+export function isValidIpOrCidr(entry: string): boolean {
+  if (typeof entry !== "string" || entry.length === 0) return false
+  const parts = entry.split("/")
+  if (parts.length > 2) return false
+  const [addr, prefix] = parts
+  const family = net.isIP(addr)
+  if (!family) return false
+  if (prefix === undefined) return true
+  if (!/^\d+$/.test(prefix)) return false
+  const bits = Number(prefix)
+  return bits >= 0 && bits <= (family === 6 ? 128 : 32)
+}
+
+export function isValidIpAllowlistJson(value: string): boolean {
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) && parsed.length > 0 &&
+      parsed.every((entry: unknown) => typeof entry === "string" && isValidIpOrCidr(entry))
+  } catch {
+    return false
+  }
+}
+
+export function ipInCidr(ip: string, cidr: string): boolean {
+  if (!isValidIpOrCidr(cidr)) return false
+  const normalizedIp = normalizeIp(ip)
+  if (!net.isIP(normalizedIp)) return false
+  const [rawRange, prefix] = cidr.split("/")
+  const range = normalizeIp(rawRange)
+  const family = net.isIP(range)
+  if (family === 0 || family !== net.isIP(normalizedIp)) return false
+  if (prefix === undefined) return normalizedIp === range
+  const bits = parseInt(prefix, 10)
+  if (bits < 0 || bits > (family === 4 ? 32 : 128)) return false
+  const list = new net.BlockList()
+  if (family === 4) list.addSubnet(range, bits, "ipv4")
+  else list.addSubnet(range, bits, "ipv6")
+  return list.check(normalizedIp, family === 4 ? "ipv4" : "ipv6")
 }
 
 export function checkIpAllowlist(ip: string, allowlistJson: string | null | undefined): boolean {
-  if (!allowlistJson) return true
+  if (allowlistJson === null || allowlistJson === undefined) return true
   try {
-    const ips: string[] = JSON.parse(allowlistJson)
-    if (!Array.isArray(ips) || ips.length === 0) return true
-    return ips.some((entry) => ipInCidr(ip, entry))
+    const parsed = JSON.parse(allowlistJson)
+    if (!Array.isArray(parsed) || parsed.length === 0) return false
+    if (!parsed.every((entry: unknown) => typeof entry === "string" && isValidIpOrCidr(entry))) return false
+    return parsed.some((entry: string) => ipInCidr(ip, entry))
   } catch {
     return false
   }

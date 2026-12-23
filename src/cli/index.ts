@@ -4,6 +4,7 @@ import { Command } from "commander"
 import chalk from "chalk"
 import { KeyGuardConfig } from "../config"
 import { KeyGuard } from "../core"
+import { isValidIpAllowlistJson } from "../utils"
 
 const program = new Command()
   .name("keyguard")
@@ -70,6 +71,11 @@ program
     if (!org) {
       console.log(`${chalk.red("✗")} Organization '${args.org}' not found.`)
       console.log(`  Create one first: keyguard create-org "${args.org}"`)
+      process.exit(1)
+    }
+
+    if (args.allowedIps && !isValidIpAllowlistJson(args.allowedIps)) {
+      console.log(`${chalk.red("✗")} Invalid --allowed-ips value: must be a non-empty JSON array of valid IP/CIDR strings.`)
       process.exit(1)
     }
 
