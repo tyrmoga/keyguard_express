@@ -88,23 +88,29 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
       }
 
       // 4. Monthly Limit Check (log INSERT precedes count to close TOCTOU race)
+      let monthlyLogId: string | undefined
       if (keyObj.monthly_limit) {
-        const logId = await kg.db.logUsage(keyObj.id, req.path, req.method, 0, 0, ipAddress); (req as any)._kgLogId = logId
+        monthlyLogId = await kg.db.logUsage(keyObj.id, req.path, req.method, 0, 0, ipAddress)
         const monthlyUsage = await kg.db.getMonthlyUsage(keyObj.id)
         if (monthlyUsage > keyObj.monthly_limit) {
           const mLat = Date.now() - startTime
-          runDeferred(() => kg.db.updateUsageLog(logId, 429, mLat))
+          runDeferred(() => kg.db.updateUsageLog(monthlyLogId!, 429, mLat))
           res.set("X-RateLimit-Limit", String(keyObj.rate_limit_per_minute))
           res.set("X-RateLimit-Remaining", "0")
           return void res.status(429).json({ detail: "Monthly request limit exceeded." })
         }
-              }
+      }
 
       // 5. Rate Limiting
       const { limited, remaining } = await kg.rateLimiting.isRateLimited(keyHash, keyObj.rate_limit_per_minute)
 
       if (limited) {
-        runDeferred(() => kg.db.logUsage(keyObj.id, req.path, req.method, 429, 0, ipAddress))
+        if (monthlyLogId) {
+          const rLat = Date.now() - startTime
+          runDeferred(() => kg.db.updateUsageLog(monthlyLogId!, 429, rLat))
+        } else {
+          runDeferred(() => kg.db.logUsage(keyObj.id, req.path, req.method, 429, 0, ipAddress))
+        }
         res.set("X-RateLimit-Limit", String(keyObj.rate_limit_per_minute))
         res.set("X-RateLimit-Remaining", "0")
         return void res.status(429).json({ detail: "Rate limit exceeded." })
@@ -121,7 +127,7 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
 
       // 7. Capture response for logging (deferred — don't block the event loop)
       // If already logged at step 4 (monthly check), update placeholder with real status
-      const logId = (req as any)._kgLogId
+      const logId = monthlyLogId
       const originalSend = res.send.bind(res)
       res.send = function (body: any): Response {
         const latency = Date.now() - startTime

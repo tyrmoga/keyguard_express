@@ -155,7 +155,7 @@ export class KeyGuardDb implements IDatabaseBackend {
   }
 
   async getMonthlyUsage(keyId: string): Promise<number> {
-    const row = this.db.prepare("SELECT COUNT(*) as c FROM usage_logs WHERE key_id = ? AND timestamp >= date('now', 'start of month', '0 months')").get(keyId) as any
+    const row = this.db.prepare("SELECT COUNT(*) as c FROM usage_logs WHERE key_id = ? AND timestamp >= date('now', 'start of month', '0 months') AND status_code < 400").get(keyId) as any
     return row?.c ?? 0
   }
 

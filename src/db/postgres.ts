@@ -159,7 +159,7 @@ export class PostgresDb implements IDatabaseBackend {
   async getMonthlyUsage(keyId: string): Promise<number> {
     const res = await this.one<{ c: string }>(
       `SELECT COUNT(*)::text as c FROM usage_logs
-       WHERE key_id = $1 AND timestamp >= date_trunc('month', NOW())`,
+       WHERE key_id = $1 AND timestamp >= date_trunc('month', NOW()) AND status_code < 400`,
       [keyId]
     )
     return parseInt(res?.c || "0", 10)
