@@ -104,6 +104,16 @@ async function testMemoryRateLimit() {
   }
   assert.strictEqual(await limiter.isBlocked("abuser"), true)
 
+  // Cleanup must keep timestamps that are still inside a long window
+  const longLimiter = new MemoryRateLimitService()
+  const realNow = Date.now
+  await longLimiter.isRateLimited("long-window", 1, 3600)
+  Date.now = () => realNow() + 200_000
+  longLimiter.cleanup()
+  Date.now = realNow
+  assert.strictEqual((await longLimiter.isRateLimited("long-window", 1, 3600)).limited, true, "cleanup keeps timestamps within long window")
+  longLimiter.stopCleanup()
+
   limiter.stopCleanup()
   console.log("PASS MemoryRateLimitService✓")
 }

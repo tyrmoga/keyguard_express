@@ -1,7 +1,7 @@
 import { RateLimitResult, IRateLimitBackend } from "../types"
 
 export class MemoryRateLimitService implements IRateLimitBackend {
-  private _windows = new Map<string, number[]>()
+  private _windows = new Map<string, { timestamps: number[]; window: number }>()
   private _abuseCounts = new Map<string, [number, number]>()
   private _blocked = new Map<string, number>()
   private _lock = Promise.resolve()
@@ -27,10 +27,8 @@ export class MemoryRateLimitService implements IRateLimitBackend {
   async isRateLimited(keyId: string, limit: number, windowSeconds = 60): Promise<RateLimitResult> {
     return this.withLock(async () => {
       const now = Date.now() / 1000
-      const cutoff = now - windowSeconds
-      let timestamps = this._windows.get(keyId) || []
-
-      timestamps = timestamps.filter((t) => t > cutoff)
+      const entry = this._windows.get(keyId)
+      const timestamps = (entry?.timestamps ?? []).filter((t) => t > now - windowSeconds)
       const currentCount = timestamps.length
 
       if (currentCount >= limit) {
@@ -38,7 +36,7 @@ export class MemoryRateLimitService implements IRateLimitBackend {
       }
 
       timestamps.push(now)
-      this._windows.set(keyId, timestamps)
+      this._windows.set(keyId, { timestamps, window: windowSeconds })
       const remaining = limit - currentCount - 1
       return { limited: false, remaining: Math.max(0, remaining) }
     })
@@ -91,10 +89,10 @@ export class MemoryRateLimitService implements IRateLimitBackend {
 
   cleanup(): void {
     const now = Date.now() / 1000
-    for (const [key, timestamps] of this._windows.entries()) {
-      const recent = timestamps.filter((t) => t > now - 120)
+    for (const [key, entry] of this._windows.entries()) {
+      const recent = entry.timestamps.filter((t) => t > now - entry.window)
       if (recent.length === 0) this._windows.delete(key)
-      else this._windows.set(key, recent)
+      else this._windows.set(key, { timestamps: recent, window: entry.window })
     }
     for (const [ip, [, firstSeen]] of this._abuseCounts.entries()) {
       if (now - firstSeen > 3600) this._abuseCounts.delete(ip)

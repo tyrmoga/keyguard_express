@@ -99,7 +99,8 @@ export class TokenBucketRateLimitService implements IRateLimitBackend {
   private cleanup(): void {
     const now = Date.now() / 1000
     for (const [key, bucket] of this._buckets.entries()) {
-      if (now - bucket.lastRefill > 3600) this._buckets.delete(key)
+      const refillWindow = bucket.refillRate > 0 ? bucket.capacity / bucket.refillRate : 3600
+      if (now - bucket.lastRefill > refillWindow) this._buckets.delete(key)
     }
     for (const [ip, [, firstSeen]] of this._abuseCounts.entries()) {
       if (now - firstSeen > 3600) this._abuseCounts.delete(ip)
