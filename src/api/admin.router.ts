@@ -1,5 +1,5 @@
 import * as crypto from "crypto"
-import { Router, Request, Response } from "express"
+import { Router, Request, Response, NextFunction } from "express"
 import { z } from "zod"
 import { KeyGuard } from "../core"
 import { clientIp } from "../utils"
@@ -20,6 +20,13 @@ function audit(kg: KeyGuard, req: Request, adminTokenId: string | null, action: 
 
 export function createAdminRouter(kg: KeyGuard): Router {
   const router = Router()
+
+  function route(method: "get" | "post" | "put" | "delete", path: string, ...handlers: any[]): void {
+    const fn = handlers.pop() as (req: Request, res: Response) => Promise<void>
+    ;(router as any)[method](path, ...handlers, (req: Request, res: Response, next: NextFunction) => {
+      Promise.resolve(fn(req, res)).catch(next)
+    })
+  }
 
   async function verifyAdmin(req: Request, res: Response, next: () => void): Promise<void> {
     try {
@@ -74,7 +81,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
 
   // ── Organizations ──
 
-  router.post("/orgs", verifyAdmin, requireOwner, async (req: Request, res: Response) => {
+  route("post", "/orgs", verifyAdmin, requireOwner, async (req: Request, res: Response) => {
     const parsed = OrgCreateSchema.safeParse(req.body)
     if (!parsed.success) return void res.status(400).json({ detail: parsed.error.flatten() })
 
@@ -92,7 +99,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
     })
   })
 
-  router.get("/orgs", verifyAdmin, requireOwner, async (_req: Request, res: Response) => {
+  route("get", "/orgs", verifyAdmin, requireOwner, async (_req: Request, res: Response) => {
     const orgs = await kg.db.listOrganizations()
     res.json({
       organizations: orgs.map((o) => ({
@@ -108,7 +115,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
 
   // ── API Keys ──
 
-  router.post("/keys", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
+  route("post", "/keys", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
     const parsed = KeyCreateSchema.safeParse(req.body)
     if (!parsed.success) return void res.status(400).json({ detail: parsed.error.flatten() })
 
@@ -153,7 +160,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
     })
   })
 
-  router.get("/keys", verifyAdmin, requireOwner, async (_req: Request, res: Response) => {
+  route("get", "/keys", verifyAdmin, requireOwner, async (_req: Request, res: Response) => {
     const keys = await kg.db.listApiKeys()
     const items = await Promise.all(keys.map(async (k) => {
       const org = await kg.db.getOrganization(k.org_id)
@@ -174,7 +181,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
     res.json({ keys: items, total: items.length })
   })
 
-  router.post("/keys/:keyId/rotate", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
+  route("post", "/keys/:keyId/rotate", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
     const oldKey = await kg.db.getApiKey(req.params.keyId)
     if (!oldKey) return void res.status(404).json({ detail: "Key not found." })
     const _scopedOrgId = (req as any).scopedOrgId
@@ -199,7 +206,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
     res.json({ detail: `Key '${oldKey.label}' now rotates to '${newKey.label}'.` })
   })
 
-  router.delete("/keys/:keyId", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
+  route("delete", "/keys/:keyId", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
     const key = await kg.db.getApiKey(req.params.keyId)
     if (!key) return void res.status(404).json({ detail: "Key not found." })
     const _delOrgId = (req as any).scopedOrgId
@@ -212,7 +219,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
 
   // ── Route Limits ──
 
-  router.get("/orgs/:orgId/route-limits", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
+  route("get", "/orgs/:orgId/route-limits", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
     const org = await kg.db.getOrganization(req.params.orgId)
     if (!org) return void res.status(404).json({ detail: "Organization not found." })
     const _rlOrgId = (req as any).scopedOrgId
@@ -221,7 +228,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
     res.json({ route_limits: limits })
   })
 
-  router.put("/orgs/:orgId/route-limits", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
+  route("put", "/orgs/:orgId/route-limits", verifyAdmin, requireOrgAccess, async (req: Request, res: Response) => {
     const org = await kg.db.getOrganization(req.params.orgId)
     if (!org) return void res.status(404).json({ detail: "Organization not found." })
     const _putOrgId = (req as any).scopedOrgId
@@ -239,7 +246,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
     res.json(rl)
   })
 
-  router.delete("/route-limits/:id", verifyAdmin, requireOwner, async (req: Request, res: Response) => {
+  route("delete", "/route-limits/:id", verifyAdmin, requireOwner, async (req: Request, res: Response) => {
     await kg.db.deleteRouteLimit(req.params.id)
     audit(kg, req, (req as any).adminTokenId, "delete_route_limit", "route_limit", req.params.id)
     res.json({ detail: "Route limit deleted." })
@@ -247,7 +254,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
 
   // ── Stats ──
 
-  router.get("/stats", verifyAdmin, requireOwner, async (_req: Request, res: Response) => {
+  route("get", "/stats", verifyAdmin, requireOwner, async (_req: Request, res: Response) => {
     const s = await kg.db.getStats()
     const errorRate = s.totalRequests > 0 ? parseFloat(((s.errorCount / s.totalRequests) * 100).toFixed(2)) : 0.0
     res.json({
@@ -269,7 +276,7 @@ export function createAdminRouter(kg: KeyGuard): Router {
     org_name: z.string().optional(),
   })
 
-  router.post("/admin-tokens", verifyAdmin, requireOwner, async (req: Request, res: Response) => {
+  route("post", "/admin-tokens", verifyAdmin, requireOwner, async (req: Request, res: Response) => {
     const parsed = AdminTokenCreateSchema.safeParse(req.body)
     if (!parsed.success) return void res.status(400).json({ detail: parsed.error.flatten() })
 
@@ -299,12 +306,12 @@ export function createAdminRouter(kg: KeyGuard): Router {
     })
   })
 
-  router.get("/admin-tokens", verifyAdmin, requireOwner, async (_req: Request, res: Response) => {
+  route("get", "/admin-tokens", verifyAdmin, requireOwner, async (_req: Request, res: Response) => {
     const tokens = (await kg.db.listAdminTokens()).map(({ token_hash, ...t }) => t)
     res.json({ tokens, total: tokens.length })
   })
 
-  router.delete("/admin-tokens/:id", verifyAdmin, requireOwner, async (req: Request, res: Response) => {
+  route("delete", "/admin-tokens/:id", verifyAdmin, requireOwner, async (req: Request, res: Response) => {
     await kg.db.revokeAdminToken(req.params.id)
     audit(kg, req, (req as any).adminTokenId, "revoke_admin_token", "admin_token", req.params.id)
     res.json({ detail: "Admin token revoked." })
@@ -312,10 +319,15 @@ export function createAdminRouter(kg: KeyGuard): Router {
 
   // ── Audit Log ──
 
-  router.get("/audit-log", verifyAdmin, requireOwner, async (req: Request, res: Response) => {
+  route("get", "/audit-log", verifyAdmin, requireOwner, async (req: Request, res: Response) => {
     const limit = parseInt(req.query.limit as string, 10) || 50
     const entries = await kg.db.getAdminAuditLog(limit)
     res.json({ entries, total: entries.length })
+  })
+
+  router.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    console.error("admin router error:", err)
+    if (!res.headersSent) res.status(500).json({ detail: "Internal server error." })
   })
 
   return router
