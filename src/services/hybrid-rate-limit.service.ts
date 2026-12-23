@@ -3,6 +3,22 @@ import Redis from "ioredis"
 import { RateLimitResult, IRateLimitBackend } from "../types"
 import { MemoryRateLimitService } from "./memory-rate-limit.service"
 
+const RATE_LIMIT_LUA = `
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+redis.call("ZREMRANGEBYSCORE", key, 0, now - window)
+local count = redis.call("ZCARD", key)
+if count >= limit then
+  return {0, 0}
+end
+redis.call("ZADD", key, now, member)
+redis.call("EXPIRE", key, math.floor(window) + 1)
+return {1, limit - count - 1}
+`
+
 export class HybridRateLimitService implements IRateLimitBackend {
   private memory: MemoryRateLimitService
   private redis: Redis
@@ -19,19 +35,11 @@ export class HybridRateLimitService implements IRateLimitBackend {
     try {
       const now = Date.now() / 1000
       const redisKey = `ratelimit:${keyId}`
-      const cutoff = now - windowSeconds
-      const multi = this.redis.multi()
-      multi.zremrangebyscore(redisKey, 0, cutoff)
-      multi.zcard(redisKey)
-      const results = await multi.exec()
-      if (!results) return this.memory.isRateLimited(keyId, limit, windowSeconds)
-      const currentCount = results[1][1] as number
-      if (currentCount >= limit) return { limited: true, remaining: 0 }
       const member = `${now}:${crypto.randomUUID()}`
-      await this.redis.zadd(redisKey, now, member)
-      await this.redis.expire(redisKey, windowSeconds + 1)
-      const remaining = limit - currentCount - 1
-      return { limited: false, remaining: Math.max(0, remaining) }
+      const result = await this.redis.eval(RATE_LIMIT_LUA, 1, redisKey, now, windowSeconds, limit, member) as [number, number] | null
+      if (!result) return this.memory.isRateLimited(keyId, limit, windowSeconds)
+      if (Number(result[0]) !== 1) return { limited: true, remaining: 0 }
+      return { limited: false, remaining: Math.max(0, Number(result[1])) }
     } catch {
       return this.memory.isRateLimited(keyId, limit, windowSeconds)
     }
