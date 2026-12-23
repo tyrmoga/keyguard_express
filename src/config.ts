@@ -1,6 +1,7 @@
 import * as crypto from "crypto"
 import * as fs from "fs"
 import * as path from "path"
+import * as dotenv from "dotenv"
 import { KeyGuardConfigOptions, ApiKeyRow } from "./types"
 
 const INSECURE_KEYS = new Set(["super-secret-admin-key-change-me", "change-me", ""])
@@ -12,8 +13,13 @@ function isUsableKey(value: string | null | undefined): value is string {
 
 function readEnvKeyFromFile(key: string): string | null {
   if (!fs.existsSync(ENV_PATH)) return null
-  const match = fs.readFileSync(ENV_PATH, "utf-8").match(new RegExp(`^${key}=(.+)$`, "m"))
-  return match ? match[1].trim() : null
+  try {
+    const parsed = dotenv.parse(fs.readFileSync(ENV_PATH, "utf-8"))
+    const value = parsed[key]
+    return typeof value === "string" ? value.trim() : null
+  } catch {
+    return null
+  }
 }
 
 function persistEnvKey(key: string, value: string): string {
