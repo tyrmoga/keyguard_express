@@ -5,6 +5,7 @@ import { clientIp, checkIpAllowlist, runDeferred } from "./utils"
 
 export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
   const lastUsedWrites = new Map<string, number>()
+  const expiryAlerts = new Map<string, number>()
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!req.path.startsWith(protectedPath)) {
       return next()
@@ -69,7 +70,16 @@ export function keyGuardMiddleware(kg: KeyGuard, protectedPath = "/api") {
         if (kg.config.onKeyExpiringSoon) {
           const daysLeft = Math.ceil((expiresAt.getTime() - Date.now()) / 86400000)
           if (daysLeft <= 7) {
-            runDeferred(() => kg.config.onKeyExpiringSoon!(keyObj, daysLeft))
+            const today = Math.floor(Date.now() / 86400000)
+            if (expiryAlerts.get(keyObj.id) !== today) {
+              expiryAlerts.set(keyObj.id, today)
+              if (expiryAlerts.size > 1024) {
+                for (const [id, day] of expiryAlerts) {
+                  if (day !== today) expiryAlerts.delete(id)
+                }
+              }
+              runDeferred(() => kg.config.onKeyExpiringSoon!(keyObj, daysLeft))
+            }
           }
         }
       }
