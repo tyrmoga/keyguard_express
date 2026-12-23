@@ -215,7 +215,7 @@ export class KeyGuardDb implements IDatabaseBackend {
   }
 
   async getRouteLimit(orgId: string, path: string, method: string): Promise<RouteLimitRow | undefined> {
-    return this.db.prepare("SELECT * FROM route_limits WHERE org_id = ? AND path = ? AND (method = ? OR method = 'ALL') ORDER BY method DESC LIMIT 1").get(orgId, path, method) as any
+    return this.db.prepare("SELECT * FROM route_limits WHERE org_id = ? AND path = ? AND (method = ? OR method = 'ALL') ORDER BY CASE WHEN method = ? THEN 0 ELSE 1 END LIMIT 1").get(orgId, path, method, method) as any
   }
 
   async upsertRouteLimit(orgId: string, path: string, method: string, maxRequests: number, windowSeconds: number): Promise<RouteLimitRow> {

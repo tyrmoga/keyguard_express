@@ -218,8 +218,8 @@ export class PostgresDb implements IDatabaseBackend {
 
   async getRouteLimit(orgId: string, path: string, method: string): Promise<RouteLimitRow | undefined> {
     return this.one(
-      "SELECT * FROM route_limits WHERE org_id = $1 AND path = $2 AND (method = $3 OR method = 'ALL') ORDER BY method DESC LIMIT 1",
-      [orgId, path, method]
+      "SELECT * FROM route_limits WHERE org_id = $1 AND path = $2 AND (method = $3 OR method = 'ALL') ORDER BY CASE WHEN method = $4 THEN 0 ELSE 1 END LIMIT 1",
+      [orgId, path, method, method]
     )
   }
 

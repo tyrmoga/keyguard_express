@@ -235,7 +235,10 @@ export function createAdminRouter(kg: KeyGuard): Router {
     if (_putOrgId && _putOrgId !== org.id) return void res.status(403).json({ detail: "Access denied to this organization." })
     const schema = z.object({
       path: z.string().min(1),
-      method: z.string().default("ALL"),
+      method: z.string().default("ALL").transform((m) => m.toUpperCase()).refine(
+        (m) => ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ALL"].includes(m),
+        { message: "Invalid HTTP method." }
+      ),
       max_requests: z.number().int().min(1).max(100000).default(60),
       window_seconds: z.number().int().min(1).max(86400).default(60),
     })
