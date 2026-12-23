@@ -10,7 +10,8 @@ export function healthHandler(kg: KeyGuard) {
       await kg.db.getOrganization("__health__")
       checks.database = "ok"
     } catch (e: any) {
-      checks.database = `error: ${e.message}`
+      console.error("health database check failed:", e)
+      checks.database = "error"
       healthy = false
     }
 
@@ -22,7 +23,8 @@ export function healthHandler(kg: KeyGuard) {
         }
         checks.redis = "ok"
       } catch (e: any) {
-        checks.redis = `error: ${e.message}`
+        console.error("health Redis check failed:", e)
+        checks.redis = "error"
         healthy = false
       }
     }
